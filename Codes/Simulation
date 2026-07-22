@@ -1,0 +1,916 @@
+
+import math
+import os
+import random
+
+import numpy as np
+import pandas as pd
+
+import param as param
+
+
+# =========================================================
+# DETECTOR DIMENSIONS
+# =========================================================
+
+size_sourcePlane = param.size_sourcePlane
+size_scatterPlane = param.size_scatterPlane
+size_absorbPlane = param.size_absorbPlane
+
+
+# =========================================================
+# VALIDATE THE SPHERE SETTINGS
+# =========================================================
+
+def validate_sphere_settings(sphere_diameter):
+    """
+    Validate the selected sphere diameter.
+
+    The sphere must fit completely inside the configured
+    source region.
+
+    Parameters
+    ----------
+    sphere_diameter : float
+        Sphere diameter in millimetres.
+
+    Returns
+    -------
+    float
+        Sphere radius in millimetres.
+    """
+
+    if sphere_diameter <= 0:
+        raise ValueError(
+            "sphereDiameter must be greater than 0 mm."
+        )
+
+    sphere_radius = sphere_diameter / 2.0
+
+    source_width_x = (
+        param.source_x_max - param.source_x_min
+    )
+
+    source_width_y = (
+        param.source_y_max - param.source_y_min
+    )
+
+    source_width_z = (
+        param.source_z_max - param.source_z_min
+    )
+
+    maximum_possible_diameter = min(
+        source_width_x,
+        source_width_y,
+        source_width_z
+    )
+
+    if sphere_diameter > maximum_possible_diameter:
+        raise ValueError(
+            f"sphereDiameter = {sphere_diameter} mm is too large. "
+            f"The maximum diameter that fits inside the configured "
+            f"source region is {maximum_possible_diameter} mm."
+        )
+
+    return sphere_radius
+
+
+# =========================================================
+# GENERATE UNIQUE SPHERE CENTRES
+# =========================================================
+
+def generate_unique_sphere_centers(
+    noOfSources,
+    sphere_radius
+):
+    """
+    Generate exactly the requested number of unique sphere centres.
+
+    Every centre is an integer XYZ coordinate.
+
+    The same centre coordinate cannot be assigned to two different
+    spheres because the centres are selected without replacement.
+
+    The sphere radius is considered while defining the allowed
+    centre range. Therefore, the complete sphere remains inside
+    the configured source-region boundaries.
+
+    Parameters
+    ----------
+    noOfSources : int
+        Number of unique spherical sources required.
+
+    sphere_radius : float
+        Radius of every sphere in millimetres.
+
+    Returns
+    -------
+    numpy.ndarray
+        Array with shape:
+
+            (noOfSources, 3)
+
+        Every row contains one unique sphere centre:
+
+            [center_x, center_y, center_z]
+    """
+
+    # The centre must remain at least one radius away
+    # from every source-region boundary.
+
+    center_x_min = math.ceil(
+        param.source_x_min + sphere_radius
+    )
+
+    center_x_max = math.floor(
+        param.source_x_max - sphere_radius
+    )
+
+    center_y_min = math.ceil(
+        param.source_y_min + sphere_radius
+    )
+
+    center_y_max = math.floor(
+        param.source_y_max - sphere_radius
+    )
+
+    center_z_min = math.ceil(
+        param.source_z_min + sphere_radius
+    )
+
+    center_z_max = math.floor(
+        param.source_z_max - sphere_radius
+    )
+
+    # Check that at least one valid centre position exists.
+
+    if (
+        center_x_min > center_x_max
+        or center_y_min > center_y_max
+        or center_z_min > center_z_max
+    ):
+        raise ValueError(
+            "No valid integer sphere centres are available "
+            "for the selected sphere diameter and source-region "
+            "boundaries."
+        )
+
+    # Create every possible integer centre coordinate.
+
+    all_valid_centers = [
+        (x, y, z)
+        for x in range(
+            center_x_min,
+            center_x_max + 1
+        )
+        for y in range(
+            center_y_min,
+            center_y_max + 1
+        )
+        for z in range(
+            center_z_min,
+            center_z_max + 1
+        )
+    ]
+
+    number_of_available_centers = len(
+        all_valid_centers
+    )
+
+    print(
+        "Available unique integer sphere centres:",
+        number_of_available_centers
+    )
+
+    # Ensure that the requested number of sources does not
+    # exceed the number of available unique centre positions.
+
+    if noOfSources > number_of_available_centers:
+        raise ValueError(
+            f"You requested {noOfSources} unique spherical sources, "
+            f"but only {number_of_available_centers} unique integer "
+            f"centre positions are available for a sphere diameter "
+            f"of {param.sphereDiameter} mm."
+        )
+
+    # random.sample selects without replacement.
+    #
+    # Therefore, every selected XYZ centre is unique.
+
+    selected_centers = random.sample(
+        all_valid_centers,
+        k=noOfSources
+    )
+
+    selected_centers = np.asarray(
+        selected_centers,
+        dtype=np.float64
+    )
+
+    # Final verification that the number of unique centres
+    # exactly equals the requested number of sources.
+
+    unique_center_count = len(
+        set(map(tuple, selected_centers))
+    )
+
+    if unique_center_count != noOfSources:
+        raise RuntimeError(
+            "Unique sphere-centre generation failed."
+        )
+
+    print(
+        "Selected unique sphere centres:",
+        unique_center_count
+    )
+
+    return selected_centers
+
+
+# =========================================================
+# GENERATE A RANDOM POINT INSIDE A SOLID SPHERE
+# =========================================================
+
+def generate_point_inside_sphere(
+    sphere_center,
+    sphere_radius
+):
+    """
+    Generate one random point uniformly inside the volume
+    of a solid sphere.
+
+    A new source point is generated for every event.
+
+    Parameters
+    ----------
+    sphere_center : numpy.ndarray
+        Sphere centre:
+
+            [center_x, center_y, center_z]
+
+    sphere_radius : float
+        Sphere radius in millimetres.
+
+    Returns
+    -------
+    numpy.ndarray
+        Random emission point:
+
+            [source_x, source_y, source_z]
+    """
+
+    # Generate a random 3D direction.
+
+    direction = np.random.normal(
+        loc=0.0,
+        scale=1.0,
+        size=3
+    )
+
+    direction_norm = np.linalg.norm(
+        direction
+    )
+
+    # Avoid division by zero in the extremely unlikely case
+    # that the generated direction is exactly [0, 0, 0].
+
+    while direction_norm == 0.0:
+
+        direction = np.random.normal(
+            loc=0.0,
+            scale=1.0,
+            size=3
+        )
+
+        direction_norm = np.linalg.norm(
+            direction
+        )
+
+    # Convert the direction into a unit vector.
+
+    unit_direction = (
+        direction / direction_norm
+    )
+
+    # Generate the radial distance from the sphere centre.
+    #
+    # The cube root ensures a uniform distribution throughout
+    # the complete sphere volume.
+
+    radial_distance = (
+        sphere_radius
+        * np.random.random() ** (1.0 / 3.0)
+    )
+
+    source_point = (
+        sphere_center
+        + unit_direction * radial_distance
+    )
+
+    # Safety verification.
+
+    distance_from_center = np.linalg.norm(
+        source_point - sphere_center
+    )
+
+    if distance_from_center > sphere_radius + 1e-10:
+        raise RuntimeError(
+            "Generated source point lies outside the sphere."
+        )
+
+    return source_point
+
+
+# =========================================================
+# MAIN SIMULATION
+# =========================================================
+
+def genSimEvents(
+    noOfSources,
+    noOfEvents
+):
+    """
+    Generate spherical sources and simulated detector events.
+
+    Each sphere has:
+        - one unique sphere ID,
+        - one unique XYZ centre,
+        - one fixed diameter,
+        - multiple event-specific emission points.
+
+    Each event has:
+        - one source point inside the sphere,
+        - one scattering-plane point,
+        - one absorption-plane point,
+        - one scattering angle,
+        - one calculated electron energy.
+
+    Parameters
+    ----------
+    noOfSources : int
+        Number of spherical sources.
+
+    noOfEvents : int
+        Number of events generated for every sphere.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Combined event dataset.
+
+    str
+        Path of the saved CSV file.
+    """
+
+    # =====================================================
+    # INPUT VALIDATION
+    # =====================================================
+
+    if not isinstance(noOfSources, int):
+        raise TypeError(
+            "noOfSources must be an integer."
+        )
+
+    if not isinstance(noOfEvents, int):
+        raise TypeError(
+            "noOfEvents must be an integer."
+        )
+
+    if noOfSources <= 0:
+        raise ValueError(
+            "noOfSources must be greater than 0."
+        )
+
+    if noOfEvents <= 0:
+        raise ValueError(
+            "noOfEvents must be greater than 0."
+        )
+
+    sphere_diameter = float(
+        param.sphereDiameter
+    )
+
+    sphere_radius = validate_sphere_settings(
+        sphere_diameter
+    )
+
+    # =====================================================
+    # RANDOM SEEDS
+    # =====================================================
+
+    # An integer seed produces the same dataset every time.
+    # None produces a different dataset every time.
+
+    if param.randomSeed is not None:
+
+        random.seed(
+            param.randomSeed
+        )
+
+        np.random.seed(
+            param.randomSeed
+        )
+
+    # =====================================================
+    # GENERATE ALL UNIQUE SPHERE CENTRES
+    # =====================================================
+
+    unique_sphere_centers = (
+        generate_unique_sphere_centers(
+            noOfSources=noOfSources,
+            sphere_radius=sphere_radius
+        )
+    )
+
+    total_events = (
+        noOfSources * noOfEvents
+    )
+
+    print(
+        "Number of spherical sources:",
+        noOfSources
+    )
+
+    print(
+        "Events per sphere:",
+        noOfEvents
+    )
+
+    print(
+        "Total number of event rows:",
+        total_events
+    )
+
+    print(
+        "Sphere diameter:",
+        sphere_diameter,
+        "mm"
+    )
+
+    print(
+        "Sphere radius:",
+        sphere_radius,
+        "mm"
+    )
+
+    # =====================================================
+    # CREATE THE COMPLETE EVENT ARRAY
+    # =====================================================
+    #
+    # One row represents one event.
+    #
+    # Column positions:
+    #
+    #  0 = sphere_id
+    #  1 = event_id
+    #  2 = sphere_center_x
+    #  3 = sphere_center_y
+    #  4 = sphere_center_z
+    #  5 = sphere_diameter
+    #  6 = source_x
+    #  7 = source_y
+    #  8 = source_z
+    #  9 = scat_x
+    # 10 = scat_y
+    # 11 = scat_z
+    # 12 = absorb_x
+    # 13 = absorb_y
+    # 14 = absorb_z
+    # 15 = theta
+    # 16 = e_energy
+
+    events = np.zeros(
+        (total_events, 17),
+        dtype=np.float64
+    )
+
+    k = 0
+
+    # =====================================================
+    # LOOP THROUGH EVERY SPHERE
+    # =====================================================
+
+    for j in range(noOfSources):
+
+        # Each row of unique_sphere_centers belongs to exactly
+        # one sphere and cannot appear for another sphere.
+
+        sphere_center = (
+            unique_sphere_centers[j]
+        )
+
+        # Print progress every 100 spheres instead of printing
+        # all source centres.
+
+        if (
+            j % 100 == 0
+            or j == noOfSources - 1
+        ):
+            print(
+                f"Processing sphere {j + 1}/{noOfSources} | "
+                f"centre = "
+                f"({sphere_center[0]:.0f}, "
+                f"{sphere_center[1]:.0f}, "
+                f"{sphere_center[2]:.0f})"
+            )
+
+        # =================================================
+        # LOOP THROUGH THE EVENTS OF THE CURRENT SPHERE
+        # =================================================
+
+        for i in range(noOfEvents):
+
+            # Generate one event-specific emission point
+            # inside the current sphere.
+
+            source_point = (
+                generate_point_inside_sphere(
+                    sphere_center=sphere_center,
+                    sphere_radius=sphere_radius
+                )
+            )
+
+            source_x = source_point[0]
+            source_y = source_point[1]
+            source_z = source_point[2]
+
+            # =============================================
+            # SCATTERING-PLANE POINT
+            # =============================================
+            #
+            # These ranges are preserved from the original code.
+
+            scatter_x = round(
+                random.uniform(0, 50),
+                0
+            )
+
+            scatter_y = round(
+                random.uniform(0, 50),
+                0
+            )
+
+            scatter_z = round(
+                random.uniform(0, 10),
+                6
+            )
+
+            # =============================================
+            # ABSORPTION-PLANE POINT
+            # =============================================
+            #
+            # These ranges are preserved from the original code.
+
+            absorb_x = round(
+                random.uniform(0, 45),
+                0
+            )
+
+            absorb_y = round(
+                random.uniform(0, 45),
+                0
+            )
+
+            absorb_z = round(
+                random.uniform(100, 110),
+                6
+            )
+
+            scatter_point = np.array(
+                [
+                    scatter_x,
+                    scatter_y,
+                    scatter_z
+                ],
+                dtype=np.float64
+            )
+
+            absorb_point = np.array(
+                [
+                    absorb_x,
+                    absorb_y,
+                    absorb_z
+                ],
+                dtype=np.float64
+            )
+
+            # =============================================
+            # ORIGINAL VECTOR DEFINITIONS
+            # =============================================
+
+            axisVector = (
+                scatter_point
+                - absorb_point
+            )
+
+            sourceVector = (
+                source_point
+                - scatter_point
+            )
+
+            axis_norm = np.linalg.norm(
+                axisVector,
+                ord=2
+            )
+
+            source_norm = np.linalg.norm(
+                sourceVector,
+                ord=2
+            )
+
+            denominator = (
+                axis_norm * source_norm
+            )
+
+            if denominator == 0.0:
+                raise RuntimeError(
+                    f"A zero-length vector occurred for "
+                    f"sphere_id={j}, event_id={i}."
+                )
+
+            # =============================================
+            # ORIGINAL SCATTERING-ANGLE FORMULA
+            # =============================================
+
+            cos_theta = (
+                np.dot(
+                    axisVector,
+                    sourceVector
+                )
+                / denominator
+            )
+
+            # Prevent small floating-point errors from producing
+            # values slightly outside the valid arccos range.
+
+            cos_theta = np.clip(
+                cos_theta,
+                -1.0,
+                1.0
+            )
+
+            scatterAngle = (
+                math.acos(cos_theta)
+                * 180.0
+                / math.pi
+            )
+
+            # =============================================
+            # ORIGINAL ELECTRON-ENERGY FORMULA
+            # =============================================
+
+            electronEnergy_eV = (
+                param.initialEnergy_eV
+                * (
+                    1
+                    - (
+                        1
+                        / (
+                            (
+                                (
+                                    param.initialEnergy_eV
+                                    / param.eMass_eV
+                                )
+                                * (
+                                    1
+                                    - np.cos(
+                                        scatterAngle
+                                        * math.pi
+                                        / 180.0
+                                    )
+                                )
+                            )
+                            + 1
+                        )
+                    )
+                )
+            )
+
+            # =============================================
+            # ORIGINAL SCATTERING-ANGLE UNCERTAINTY
+            # =============================================
+            #
+            # The uncertainty calculation is preserved from
+            # the original code.
+            #
+            # The original theta value is still stored in the CSV.
+
+            percentage_uncertainty = 0.1
+
+            sigma = (
+                percentage_uncertainty
+                * scatterAngle
+            )
+
+            scatterAngle_un = np.random.normal(
+                loc=scatterAngle,
+                scale=sigma
+            )
+
+            # The uncertain angle is calculated but not used,
+            # matching the behaviour of the original code.
+
+            _ = scatterAngle_un
+
+            # =============================================
+            # STORE THE CURRENT EVENT
+            # =============================================
+
+            events[k, 0] = j
+            events[k, 1] = i
+
+            events[k, 2] = sphere_center[0]
+            events[k, 3] = sphere_center[1]
+            events[k, 4] = sphere_center[2]
+
+            events[k, 5] = sphere_diameter
+
+            events[k, 6] = round(
+                source_x,
+                6
+            )
+
+            events[k, 7] = round(
+                source_y,
+                6
+            )
+
+            events[k, 8] = round(
+                source_z,
+                6
+            )
+
+            events[k, 9] = scatter_x
+            events[k, 10] = scatter_y
+            events[k, 11] = scatter_z
+
+            events[k, 12] = absorb_x
+            events[k, 13] = absorb_y
+            events[k, 14] = absorb_z
+
+            events[k, 15] = scatterAngle
+            events[k, 16] = electronEnergy_eV
+
+            k += 1
+
+    # =====================================================
+    # CREATE ONE COMBINED DATAFRAME
+    # =====================================================
+
+    columns = [
+        "sphere_id",
+        "event_id",
+        "sphere_center_x",
+        "sphere_center_y",
+        "sphere_center_z",
+        "sphere_diameter",
+        "source_x",
+        "source_y",
+        "source_z",
+        "scat_x",
+        "scat_y",
+        "scat_z",
+        "absorb_x",
+        "absorb_y",
+        "absorb_z",
+        "theta",
+        "e_energy"
+    ]
+
+    df = pd.DataFrame(
+        events,
+        columns=columns
+    )
+
+    # Convert identification columns to integers.
+
+    df["sphere_id"] = (
+        df["sphere_id"]
+        .astype(np.int32)
+    )
+
+    df["event_id"] = (
+        df["event_id"]
+        .astype(np.int32)
+    )
+
+    # Sphere centres are intentionally integer positions.
+
+    df["sphere_center_x"] = (
+        df["sphere_center_x"]
+        .astype(np.int32)
+    )
+
+    df["sphere_center_y"] = (
+        df["sphere_center_y"]
+        .astype(np.int32)
+    )
+
+    df["sphere_center_z"] = (
+        df["sphere_center_z"]
+        .astype(np.int32)
+    )
+
+    # =====================================================
+    # VERIFY UNIQUE CENTRES IN THE FINAL DATASET
+    # =====================================================
+
+    final_unique_centers = (
+        df[
+            [
+                "sphere_center_x",
+                "sphere_center_y",
+                "sphere_center_z"
+            ]
+        ]
+        .drop_duplicates()
+        .shape[0]
+    )
+
+    if final_unique_centers != noOfSources:
+        raise RuntimeError(
+            f"The final CSV contains {final_unique_centers} "
+            f"unique centres, but {noOfSources} were requested."
+        )
+
+    # Verify that every sphere contains the requested
+    # number of events.
+
+    event_counts = (
+        df.groupby("sphere_id")
+        .size()
+    )
+
+    if not np.all(
+        event_counts.to_numpy() == noOfEvents
+    ):
+        raise RuntimeError(
+            "At least one sphere does not contain the requested "
+            "number of events."
+        )
+
+    # =====================================================
+    # SAVE ONE COMBINED CSV
+    # =====================================================
+
+    os.makedirs(
+        param.output_dir,
+        exist_ok=True
+    )
+
+    csv_file_name = os.path.join(
+        param.output_dir,
+        param.file_name + param.ext
+    )
+
+    df.to_csv(
+        csv_file_name,
+        index=False
+    )
+
+    print()
+    print("Simulation completed successfully.")
+    print(
+        "Saved combined CSV to:",
+        csv_file_name
+    )
+    print(
+        "Requested spherical sources:",
+        noOfSources
+    )
+    print(
+        "Verified unique sphere centres:",
+        final_unique_centers
+    )
+    print(
+        "Events per sphere:",
+        noOfEvents
+    )
+    print(
+        "Total event rows:",
+        len(df)
+    )
+
+    return df, csv_file_name
+
+
+# =========================================================
+# RUN THE PROGRAM
+# =========================================================
+
+if __name__ == "__main__":
+
+    noOfSourcePerImage = (
+        param.noOfSources
+    )
+
+    noOfEventsPerSource = (
+        param.noOfEvents
+    )
+
+    generated_dataframe, generated_csv_path = (
+        genSimEvents(
+            noOfSources=noOfSourcePerImage,
+            noOfEvents=noOfEventsPerSource
+        )
+    )
