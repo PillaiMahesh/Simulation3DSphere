@@ -1,0 +1,106 @@
+# As the source, scattering plane, and absorption plane are of different
+# dimensions, each block of the arrays below is 1 mm and multiplied by
+# the respective SiPM dimensions.
+#
+# Scattering-plane SiPMs are 2 x 2 mm.
+# Absorption-plane SiPMs are 6 x 6 mm.
+
+size_sourcePlane = 1
+size_scatterPlane = 2
+size_absorbPlane = 6
+
+
+# =========================================================
+# SIMULATION SETTINGS
+# =========================================================
+
+# Number of spherical sources to simulate.
+#
+# Previously, this represented the number of point sources.
+# It now represents the number of spherical source entities.
+noOfSources = 10000
+
+
+# Number of events generated for each spherical source.
+# For example:
+# 100 events = 100 randomly sampled emission points
+# inside each sphere.
+noOfEvents = 100
+
+
+# Diameter of every spherical source in millimetres.
+# Change this value to simulate a different sphere size.
+# Examples:
+# sphereDiameter = 5.0
+# sphereDiameter = 10.0
+# sphereDiameter = 20.0
+sphereDiameter = 5.0
+
+
+# =========================================================
+# ALLOWED SOURCE REGION
+# =========================================================
+
+# The complete sphere will remain inside these boundaries.
+#
+# The program automatically considers the sphere radius
+# when generating the sphere centre.
+
+source_x_min = 0.0
+source_x_max = 49.0
+
+source_y_min = 0.0
+source_y_max = 49.0
+
+source_z_min = -150.0
+source_z_max = -100.0
+
+
+# =========================================================
+# OUTPUT SETTINGS
+# =========================================================
+
+# Kaggle output directory.
+output_dir = "/kaggle/working/outputs"
+
+
+# Output CSV filename.
+#
+# Example:
+# sphere_events_16000_100_diameter_5p0.csv
+file_name = (
+    "sphere_events_"
+    + str(noOfSources)
+    + "_"
+    + str(noOfEvents)
+    + "_diameter_"
+    + str(sphereDiameter).replace(".", "p")
+)
+
+ext = ".csv"
+
+
+# =========================================================
+# RANDOM SEED
+# =========================================================
+
+# Use an integer to obtain the same random data each time.
+# Use None to obtain different random data every time.
+randomSeed = 42
+
+
+# =========================================================
+# CONSTANT VALUES REQUIRED TO CALCULATE ELECTRON ENERGY
+# =========================================================
+
+initialEnergy_eV = 1  # 1 MeV in the original calculation convention
+
+initialEnergy_J = 1.602176634 * (10 ** (-13))
+
+h = 6.626 * (10 ** (-34))
+
+eMass_eV = 0.5109989461  # 0.511 MeV/c^2
+
+eMass_J = 9.109 * (10 ** (-31))
+
+c = 3.0 * (10 ** 8)
